@@ -1,104 +1,42 @@
 # pi-model-selector
 
-Interactive model selector for [pi](https://pi.dev/) with a provider-focused terminal UI.
-
-`pi-model-selector` replaces noisy full-provider model lists with a compact selector that only shows models available in your current pi environment. It is useful when you have many built-in providers installed but only want to switch among models with configured auth/API keys/OAuth credentials.
+A compact, searchable model selector for [Pi](https://pi.dev/). It only lists
+models available in your current Pi environment, rather than every provider's
+catalog.
 
 ## Features
 
-- Provider-focused navigation with `Tab` / `Shift+Tab`
-- Model navigation with `↑` / `↓` (wraps around at both ends of the list)
-- Incremental filtering: type any text to search model names across all providers
-- `Backspace` edits the filter, `Ctrl+U` clears it, `Esc` clears it before closing
-- Confirm selection with `Enter`
-- Cancel with `Esc`
-- Shows only available models from `ctx.modelRegistry.getAvailable()`
-- Displays provider count, visible range, selected model details, model price, and context window
-- Highlights the selected row and active model separately
-- Marks current active model with `●`
-- Marks reasoning-capable models with `R`
-- Displays prices as `$input/$output · context`
-- Handles narrow terminals with a compact fallback message instead of overflowing lines
-- Avoids overriding pi's built-in `/model` command
+- One model list with an explicit **All providers** or single-provider scope.
+- Opens on the current model; preserves selection by `provider/id` when possible.
+- Type to filter; cycle providers without losing the query.
+- Uses Pi's native input for cursor editing, Unicode, Kitty keys and pasted text.
+- Separate selected, active (`●`) and reasoning-capable (`R`) indicators.
+- Context size and input/output prices, with on-demand details.
+- Adaptive width and height, visible selection, and prioritized Enter/Esc hints.
+- Immediate loading/switching feedback, safe retries, and no duplicate submission.
+- Does **not** override Pi's built-in `/model`.
 
-## UI preview
+## Requirements
 
-```text
-┌────────────────────────────────────────────────────────────────┐
-│Model Selector                                       3 providers│
-│ 1. Anthropic   2. Google   3. OpenAI                           │
-│Provider 3/3 • OpenAI                                  15 models│
-│OpenAI • showing 1-8/15         selected 3/15 active in provider│
-├────────────────────────────────────────────────────────────────┤
-│MODELS                                                          │
-│MARK MODEL                                       PRICE / CONTEXT│
-│ ·· gpt-4.1-mini                              $0.4/$1.6 · 1M ctx│
-│ ●R gpt-5.2                                 $1.25/$10 · 400K ctx│
-│›·R gpt-5.2-codex                           $1.25/$10 · 400K ctx│
-│ ·· gpt-extra-0                             $1.25/$10 · 400K ctx│
-│ ·· gpt-extra-1                             $1.25/$10 · 400K ctx│
-│↓ 7 more below                                                  │
-├────────────────────────────────────────────────────────────────┤
-│SELECTION                                                       │
-│gpt-5.2-codex                            press Enter to activate│
-│OpenAI • model 3/15                            Reasoning capable│
-│openai/gpt-5.2-codex                                            │
-│Price / context                             $1.25/$10 · 400K ctx│
-│› selected • ● active • R reasoning                             │
-├────────────────────────────────────────────────────────────────┤
-│  Tab/Shift+Tab provider • ↑↓ move • type to filter • Enter select│
-└────────────────────────────────────────────────────────────────┘
-```
+- **Pi 1.0 or newer**, in interactive TUI mode.
+- **Node.js 22.19.0 or newer**.
 
-### Filter mode
+Pi 1.0.0 and 1.3.0 are tested explicitly. The pre-1.0 input API is not supported
+by this rewrite. RPC, JSON and print modes never open a terminal dialog.
 
-Typing any text switches the selector into a cross-provider search view:
-
-```text
-┌────────────────────────────────────────────────────────────────┐
-│Model Selector                                       3 providers│
-│Filter gp                                                    4 matches│
-├────────────────────────────────────────────────────────────────┤
-│SEARCH RESULTS                                                  │
-│MARK MODEL                                       PRICE / CONTEXT│
-│›·· OpenAI gpt-4.1-mini                      $0.4/$1.6 · 1M ctx│
-│ ·R OpenAI gpt-5.2                          $1.25/$10 · 400K ctx│
-│ ·R OpenAI gpt-5.2-codex                    $1.25/$10 · 400K ctx│
-│ ·R Google gemini-3-pro                      $2/$12 · 1M ctx│
-├────────────────────────────────────────────────────────────────┤
-│SELECTION                                                       │
-│gpt-4.1-mini                            press Enter to activate│
-│OpenAI • result 1/4                     Standard reasoning profile│
-│openai/gpt-4.1-mini                                            │
-│Price / context                       $0.4/$1.6 · 1M ctx│
-│› selected • ● active • R reasoning                             │
-├────────────────────────────────────────────────────────────────┤
-│ ↑↓ move • Backspace edit • Ctrl+U clear • Enter select • Esc clear filter│
-└────────────────────────────────────────────────────────────────┘
-```
-
-The filter matches (case-insensitively) against the provider display name,
-provider name, model name, model id, and `provider/id` key.
+No available models? The selector still opens with a useful message. Configure
+the relevant provider through Pi's `/login` or normal configuration, then reopen
+it. This extension does not manage authentication or send inference requests.
 
 ## Install
 
-### Install as a pi package from GitHub
+### Install as a Pi package
 
 ```bash
 pi install git:github.com/sakuradairong/pi-model-selector
 ```
 
-For a pinned install, use a release tag:
-
-```bash
-pi install git:github.com/sakuradairong/pi-model-selector@v0.1.0
-```
-
-Then restart pi, or run:
-
-```text
-/reload
-```
+Restart Pi or run `/reload`.
 
 ### Try without installing
 
@@ -106,86 +44,134 @@ Then restart pi, or run:
 pi -e git:github.com/sakuradairong/pi-model-selector
 ```
 
-### Manual install
-
-Copy the extension file into your global pi extensions directory:
+### Run a local checkout
 
 ```bash
-mkdir -p ~/.pi/agent/extensions
-curl -fsSL https://raw.githubusercontent.com/sakuradairong/pi-model-selector/main/src/index.ts \
-  -o ~/.pi/agent/extensions/pi-model-selector.ts
-```
-
-Then restart pi or run `/reload`.
-
-## Usage
-
-Open the selector with any of these commands:
-
-```text
-/ms
-/wow-model
-/select-model
-/model-selector
-```
-
-Keyboard controls inside the selector:
-
-| Key | Action |
-| --- | --- |
-| `Tab` | Next provider |
-| `Shift+Tab` | Previous provider |
-| `↑` / `↓` | Move through models (wraps around at both ends) |
-| Any printable text | Filter models across all providers |
-| `Backspace` | Edit the filter text |
-| `Ctrl+U` | Clear the filter |
-| `Enter` | Select model |
-| `Esc` | Clear the filter first, then cancel |
-
-A shortcut is also registered:
-
-```text
-Ctrl+Shift+M
-```
-
-## Important note about `/model`
-
-This extension intentionally **does not override** pi's built-in `/model` command.
-
-Pi treats `/model` as a built-in interactive command, so extension shadowing is unreliable. Use `/ms` or `/wow-model` for this selector.
-
-## Requirements
-
-- pi latest version
-- Interactive TUI mode
-- At least one model with configured auth/API key/OAuth credentials
-
-The selector only opens in interactive TUI mode. In RPC, JSON, or print mode it will not attempt to render terminal UI.
-
-## Development
-
-This package follows pi's package manifest format:
-
-```json
-{
-  "keywords": ["pi-package"],
-  "pi": {
-    "extensions": ["./src/index.ts"]
-  }
-}
-```
-
-Local test:
-
-```bash
+git clone https://github.com/sakuradairong/pi-model-selector.git
+cd pi-model-selector
 pi -e ./src/index.ts
 ```
 
-Run the test suite (uses Node's built-in test runner, no build step needed):
+Or install that **whole checkout**:
 
 ```bash
-node --test test/selector.test.mjs
+pi install /absolute/path/to/pi-model-selector
 ```
+
+**Migration from the old single-file install:** `src/index.ts` now imports the
+other `src/*.ts` modules. Downloading or copying just that file no longer works.
+Remove a manually copied `~/.pi/agent/extensions/pi-model-selector.ts` before
+installing the package, to avoid duplicate command/shortcut registration.
+Older release tags retain their older implementation; this rewrite does not
+publish or move a release tag.
+
+## Usage
+
+Open with `/ms`, `/wow-model`, `/select-model`, `/model-selector`, or
+**Ctrl+Shift+M**.
+
+The list initially spans **All providers** and locates the active model.
+The `Provider:` line always shows the search scope. Tab cycles through All and
+each provider that has available models; Shift+Tab cycles backwards.
+
+Search is a case-insensitive substring match against the provider name/display
+name, model name, model ID, or `provider/id`. Whitespace-only queries show all
+models in the current scope. Changing the query or provider keeps the selected
+model if it still matches; otherwise the first result is selected.
+
+> **Interaction change:** the old UI opened on one provider and switched to
+> global search when typing. The new UI uses the same list throughout: search
+> always respects the visible provider scope, and changing scope retains text.
+
+### Keyboard controls
+
+| Default key | Action |
+| --- | --- |
+| Printable text | Edit the search query in Pi's input |
+| `←` / `→`, `Home` / `End`, `Backspace` / `Delete` | Native input editing |
+| `Ctrl+U` | Clear the entire query |
+| `Tab` / `Shift+Tab` | Next / previous provider scope, including All |
+| `↑` / `↓` | Previous / next result, wrapping at the ends |
+| `PageUp` / `PageDown` | Move by the actual visible model-row count |
+| `F2` | Toggle selected-model information |
+| `Enter` | Select the highlighted model; retry a failed catalog load |
+| `Esc` | Clear nonempty query first; close when the query is empty |
+| `Ctrl+C` | Close directly |
+
+Navigation, paging, confirmation and cancellation honor Pi's configured
+`tui.select.*` keys; the footer reflects the effective bindings when space
+permits. Escape's clear-before-close behavior is always available.
+Tab/Shift+Tab, Ctrl+U and F2 are local selector controls.
+Pasted newlines edit the query rather than confirm a model.
+
+### Model information and responsive layout
+
+- `›` marks the highlighted result, `●` the active model, and `R` reasoning
+  support. These are separate states.
+- Wide layouts show context and `$input/$output` prices per **1 million tokens**.
+  Medium layouts retain context; narrow layouts prioritize model identity.
+- F2 shows price units, context and reasoning support. In shorter viewports the
+  same information shares the status line instead of pushing the list away.
+- Unknown prices are labeled unknown/`n/a`; an advertised zero price is `free`. These are model
+  catalog prices, not account-specific billing quotes.
+- Long model/provider names and IDs use middle ellipsis to keep distinguishing
+  suffixes visible.
+- The overlay uses at most 96 columns and 18 rows. Smaller terminals reduce
+  model rows and secondary columns, rather than cropping the selected row.
+- Below 44 available columns or 8 rows, only a resize/close fallback is shown;
+  invisible models cannot be moved or confirmed.
+
+### Loading, errors and cancellation
+
+The dialog appears before the registry refresh completes. You can close during
+loading; late results do not reopen it. A load failure stays in the dialog and
+Enter retries.
+
+While Pi is switching models, the dialog shows a waiting message and freezes
+selection, confirmation and cancellation. **Pi's `setModel()` has no cancellation
+API**, so closing would falsely imply that the switch had stopped.
+Success closes the dialog and notifies you. A false result or exception keeps
+the dialog and selection intact, displays the failure, and permits retry or
+exit. An empty result list never activates a model.
+
+## Development
+
+```bash
+npm ci
+npm run check           # strict source typecheck + complete tests
+npm run test:compat     # exact Pi 1.0.0 and 1.3.0, isolated installs
+```
+
+For one exact Pi release:
+
+```bash
+npm run test:compat -- 1.3.0
+```
+
+The compatibility script copies only the source, tests and development manifest
+to temporary workspaces. It pins the entire Pi companion family, verifies no
+mixed versions were installed, runs all checks, and removes successful
+workspaces. Failed workspaces are retained for inspection. It never changes
+the checkout's dependencies or Pi configuration.
+
+Tests use the official extension loader, an injected host boundary, real Pi
+input and regular/fullscreen TUI renderers, and `@xterm/headless` to inspect ANSI
+viewport output. They use no live credentials or paid models. GitHub Actions
+defines the same Pi matrix for Node 22.19.0 and 24.
+
+### Source map
+
+| File | Responsibility |
+| --- | --- |
+| `src/index.ts` | Commands, shortcut and TUI session status |
+| `src/core.ts` | Catalog, filtering, provider scope and stable selection |
+| `src/layout.ts` | Viewport budgets, responsive columns and visible range |
+| `src/view.ts` | Input, focus, keyboard routing and rendering |
+| `src/selector.ts` | Async controller and Pi host/overlay integration |
+
+See the [rewrite plan](docs/plans/selector-rewrite.md),
+[verification record](docs/validation/selector-rewrite.md), and
+[pre-rewrite compatibility research](docs/research/pi-1.0-compatibility.md).
 
 ## License
 
