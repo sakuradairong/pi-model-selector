@@ -38,7 +38,11 @@ function context(options = {}) {
     },
     ui: {
       theme: plainTheme,
-      notify: (...args) => calls.push(["notify", ...args]),
+      notify(message, level) {
+        // The command catches errors from custom(), including interact() assertions.
+        assert.doesNotMatch(message, /^Unable to open model selector:/);
+        calls.push(["notify", message, level]);
+      },
       setStatus: (...args) => calls.push(["status", ...args]),
       custom: async (factory, overlayOptions) => {
         calls.push(["custom", overlayOptions]);
@@ -174,7 +178,8 @@ test("a registry exception stays inside the dialog and Enter retries", async () 
 });
 
 test("host activation success, false and exceptions have the expected lifecycle", async () => {
-  for (const outcome of [true, false, new Error("expired token")]) {
+  const catalogModel = { ...model, id: "test-\x1b[31mchat\x1b[0m" };
+  for (const outcome of [true, false, new Error("expired\ntoken")]) {
     const selected = [];
     loaded.runtime.setModel = async (value) => {
       selected.push(value);
@@ -182,11 +187,12 @@ test("host activation success, false and exceptions have the expected lifecycle"
       return outcome;
     };
     const { ctx, calls } = context({
+      models: [catalogModel],
       async interact(component) {
         await nextTurn();
         component.handleInput("\r");
         await nextTurn();
-        assert.deepEqual(selected, [model]);
+        assert.deepEqual(selected, [catalogModel]);
         if (outcome !== true) {
           assert.match(component.render(76).join("\n"), /Error:/);
           component.handleInput("\x1b");
@@ -195,7 +201,9 @@ test("host activation success, false and exceptions have the expected lifecycle"
     });
     await extension.commands.get("ms").handler("", ctx);
     assert.equal(calls.filter(([kind]) => kind === "done").length, 1);
-    assert.equal(calls.some(([kind]) => kind === "notify"), true);
+    const notice = calls.find(([kind]) => kind === "notify")?.[1];
+    assert.match(notice, /compat-test\/test-chat/);
+    assert.doesNotMatch(notice, /[\x00-\x1f\x7f-\x9f]/);
   }
 });
 

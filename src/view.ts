@@ -1,4 +1,3 @@
-import { stripVTControlCharacters } from "node:util";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   Input,
@@ -17,6 +16,9 @@ import {
   type SelectorState,
 } from "./core.ts";
 import { computeLayout, panelSize, visibleWindow, type SelectorLayout } from "./layout.ts";
+import { cleanTerminalText } from "./text.ts";
+
+const PASTE_END = "\x1b[201~";
 
 export interface SelectorViewOptions {
   getState(): SelectorState;
@@ -35,8 +37,8 @@ export class SelectorView {
   private readonly options: SelectorViewOptions;
   private readonly input: Input;
   private hasFocus = false;
-  private pasteActive = false;
-  private renderedWidth?: number;
+  private paste?: { chunks?: string[]; tail: string };
+  private renderedLayout?: SelectorLayout;
   private disposed = false;
 
   constructor(options: SelectorViewOptions) {
@@ -61,35 +63,33 @@ export class SelectorView {
     if (this.disposed) return;
     const { keybindings, viewport } = this.options;
     const state = this.options.getState();
-    if (state.phase.kind === "switching") return;
     const terminal = viewport();
     const width = Math.min(
       panelSize(terminal.columns, terminal.rows).width,
-      this.renderedWidth ?? terminal.columns,
+      this.renderedLayout?.width ?? terminal.columns,
     );
     const layout = computeLayout(width, terminal.rows, state.detailsOpen);
+    const canInteract = layout.canInteract && this.renderedLayout?.canInteract !== false;
+    if (this.paste || data.includes("\x1b[200~")) {
+      this.handlePaste(data, canInteract && state.phase.kind !== "loading" && state.phase.kind !== "switching");
+      return;
+    }
+    if (state.phase.kind === "switching") return;
     const escape = matchesKey(data, Key.escape);
     const cancel = escape || keybindings.matches(data, "tui.select.cancel");
-    if (!layout.canInteract) {
+    if (!canInteract) {
       if (cancel) this.options.cancel(false);
       return;
     }
     if (this.input.getValue() !== state.query) this.input.setValue(state.query);
-    const paste = this.pasteActive || data.includes("\x1b[200~");
-    if (!paste && cancel) {
+    if (cancel) {
       this.options.cancel(escape);
       this.options.requestRender();
       return;
     }
     if (state.phase.kind === "loading") return;
 
-    // Input owns paste parsing. Route *all* chunks to it so a pasted newline or
-    // escape cannot accidentally become a selector command.
-    if (paste) {
-      this.input.handleInput(data);
-      this.pasteActive = !data.includes("\x1b[201~");
-      this.publishQuery();
-    } else if (keybindings.matches(data, "tui.select.confirm")) {
+    if (keybindings.matches(data, "tui.select.confirm")) {
       this.options.confirm();
     } else if (keybindings.matches(data, "tui.select.up")) {
       this.options.dispatch({ type: "move", offset: -1 });
@@ -121,20 +121,42 @@ export class SelectorView {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.paste = undefined;
     this.focused = false;
     this.options.dispose();
   }
 
+  private handlePaste(data: string, editable: boolean): void {
+    // Keep every chunk out of shortcut routing, even across a resize or load.
+    if (!this.paste) this.paste = { chunks: [], tail: "" };
+    const paste = this.paste;
+    if (!editable) paste.chunks = undefined;
+    paste.chunks?.push(data);
+    const boundary = paste.tail + data;
+    if (!boundary.includes(PASTE_END)) {
+      paste.tail = boundary.slice(1 - PASTE_END.length);
+      return;
+    }
+    this.paste = undefined;
+    if (paste.chunks) {
+      const query = this.options.getState().query;
+      if (this.input.getValue() !== query) this.input.setValue(query);
+      this.input.handleInput(paste.chunks.join(""));
+      this.publishQuery();
+      this.options.requestRender();
+    }
+  }
+
   private publishQuery(): void {
-    const value = clean(this.input.getValue());
+    const value = cleanTerminalText(this.input.getValue());
     if (value !== this.input.getValue()) this.input.setValue(value);
     this.options.dispatch({ type: "query", value });
   }
 
   render(width: number): string[] {
-    this.renderedWidth = width;
     const state = this.options.getState();
     const layout = computeLayout(width, this.options.viewport().rows, state.detailsOpen);
+    this.renderedLayout = layout;
     if (!layout.canInteract) return this.renderFallback(layout, state);
 
     const { theme } = this.options;
@@ -230,13 +252,13 @@ export class SelectorView {
     if (state.phase.kind === "error") {
       return theme.fg("error", middle(`Error: ${state.phase.message}`, width));
     }
-    if (state.notice) return theme.fg("warning", middle(state.notice, width));
-    if (!model) return theme.fg("muted", "No model selected");
-    if (state.detailsOpen && layout.detailsRows === 0) {
+    if (model && state.detailsOpen && layout.detailsRows === 0) {
       const details = `I/O ${priceSummary(model)} /1M · ${formatContext(model.contextWindow)} ctx` +
         ` · R:${model.reasoning ? "yes" : "no"}`;
       return theme.fg("muted", middle(details, width));
     }
+    if (state.notice) return theme.fg("warning", middle(state.notice, width));
+    if (!model) return theme.fg("muted", "No model selected");
     return theme.fg("muted", middle(model.key, width));
   }
 
@@ -279,13 +301,9 @@ export class SelectorView {
   }
 }
 
-function clean(text: string): string {
-  return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-}
-
 /** Keep both the identity prefix and distinguishing model/version suffix. */
 function middle(text: string, width: number): string {
-  const value = clean(text);
+  const value = cleanTerminalText(text);
   if (visibleWidth(value) <= width) return value;
   if (width <= 1) return width > 0 ? "…" : "";
   const first = Math.ceil((width - 1) / 2);

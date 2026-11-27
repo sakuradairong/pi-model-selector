@@ -100,6 +100,18 @@ test("page navigation follows the actual short viewport and retains selection af
   assert.equal(controller.state.selectedKey, "openai/gpt-model-11");
 });
 
+test("expanding a short terminal only enables selection after the list is drawn", async () => {
+  const { view, viewport, selected, controller } = await fixture({ rows: 7 });
+  viewport.rows = 24;
+  view.handleInput("\x1b[B");
+  view.handleInput("\r");
+  assert.equal(controller.state.selectedKey, "openai/gpt-model-00");
+  assert.deepEqual(selected, []);
+  view.render(80);
+  view.handleInput("\r");
+  assert.deepEqual(selected, ["openai/gpt-model-00"]);
+});
+
 test("custom selection keybindings drive navigation and appear in help", async () => {
   const { view, selected, controller } = await fixture({
     bindings: {
@@ -142,6 +154,7 @@ test("native bracketed paste is safe across chunks and never submits pasted newl
   for (const chunks of [
     ["\x1b[200~gpt-model-19\r\n\x1b[201~"],
     ["\x1b[200~gpt-", "model-", "19\r", "\n\x1b[201~"],
+    ["\x1b[200~gpt-model-19", "\x1b[20", "1~"],
   ]) {
     const { view, controller, selected } = await fixture();
     for (const chunk of chunks) view.handleInput(chunk);
@@ -152,6 +165,26 @@ test("native bracketed paste is safe across chunks and never submits pasted newl
     await nextTurn();
     assert.deepEqual(selected, ["openai/gpt-model-19"]);
   }
+});
+
+test("a paste spanning a load or resize cannot trigger selector commands", async () => {
+  const f = await fixture({ autoLoad: false });
+  f.view.handleInput("\x1b[200~");
+  await f.controller.load();
+  f.view.handleInput("\r");
+  f.view.handleInput("\x1b[201~");
+  assert.deepEqual(f.selected, []);
+
+  f.view.handleInput("\x1b[200~gpt-");
+  f.viewport.rows = 7;
+  f.view.handleInput("\x1b");
+  f.view.handleInput("\x1b[201~");
+  assert.equal(f.closed(), 0);
+  assert.equal(f.controller.state.query, "");
+  f.viewport.rows = 24;
+  f.view.render(80);
+  f.view.handleInput("\r");
+  assert.deepEqual(f.selected, ["openai/gpt-model-00"]);
 });
 
 test("waiting and failure have explicit feedback without changing dialog height", async () => {
@@ -198,11 +231,17 @@ test("details expose price units and keep long version suffixes distinguishable"
 });
 
 test("short layouts retain price, context and reasoning in the shared details line", async () => {
-  const { view } = await fixture({ columns: 44, rows: 12 });
+  const { view } = await fixture({
+    columns: 44, rows: 12,
+    load: async () => ({ models: [modelEntry()], notice: "Registry warning" }),
+  });
+  assert.match(view.render(44).at(-3), /Registry warning/);
   view.handleInput("\x1bOQ");
   const lines = view.render(44);
   assert.equal(lines.length, 10);
   assert.match(lines.join("\n"), /I\/O \$1\.25\/\$10 \/1M.*400K ctx.*R:yes/);
+  view.handleInput("\x1bOQ");
+  assert.match(view.render(44).at(-3), /Registry warning/);
 });
 
 test("normal, search, empty, details and error layouts fit the viewport matrix", async () => {

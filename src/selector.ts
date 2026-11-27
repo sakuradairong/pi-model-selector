@@ -9,6 +9,7 @@ import {
   type SelectorState,
 } from "./core.ts";
 import { panelSize } from "./layout.ts";
+import { cleanTerminalText } from "./text.ts";
 import { SelectorView } from "./view.ts";
 
 export interface SelectorSnapshot {
@@ -163,7 +164,7 @@ export async function openModelSelector(
       if (!model) throw new Error("Model is no longer in the available catalog");
       return pi.setModel(model);
     },
-    notify: (message, level) => ctx.ui.notify(message, level),
+    notify: (message, level) => ctx.ui.notify(cleanTerminalText(message), level),
   };
 
   let controller: SelectorController | undefined;
