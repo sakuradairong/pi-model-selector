@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { computeLayout, visibleWindow } from "../src/layout.ts";
+import { computeLayout, panelSize, visibleWindow } from "../src/layout.ts";
 
 test("layout budgets the list from terminal height rather than a fixed row count", () => {
   const short = computeLayout(44, 12);
@@ -18,6 +18,33 @@ test("layout budgets the list from terminal height rather than a fixed row count
     assert.equal(range.end - range.start, 3);
   }
   assert.deepEqual(visibleWindow(20, 19, 3), { start: 17, end: 20 });
+});
+
+test("narrow, short and ultrawide panels retain their exact viewport budgets", () => {
+  for (const columns of [20, 25, 32, 40, 44, 59, 60, 80, 96, 240, 1000]) {
+    for (const rows of [6, 7, 8, 9, 10, 11, 12, 100]) {
+      const size = panelSize(columns, rows);
+      assert.ok(size.width <= Math.min(96, columns));
+      assert.ok(size.height <= Math.min(18, rows));
+      const layout = computeLayout(size.width, rows, true);
+      assert.equal(layout.height, size.height);
+      assert.equal(layout.canInteract, columns >= 44 && rows >= 8);
+      if (layout.canInteract) assert.ok(layout.listRows >= 1);
+    }
+  }
+});
+
+test("visible windows include each selected row and never invent out-of-range rows", () => {
+  for (let total = 0; total <= 50; total++) {
+    for (let rows = 0; rows <= 18; rows++) {
+      for (let selected = 0; selected < Math.max(1, total); selected++) {
+        const range = visibleWindow(total, selected, rows);
+        assert.ok(range.start >= 0 && range.end <= total);
+        assert.equal(range.end - range.start, Math.min(total, rows));
+        if (total && rows) assert.ok(range.start <= selected && selected < range.end);
+      }
+    }
+  }
 });
 
 test("details yield to the list and unusable viewports cannot interact", () => {

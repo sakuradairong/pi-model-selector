@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key } from "@earendil-works/pi-tui";
 import { openModelSelector } from "./selector.ts";
+import { cleanTerminalText } from "./text.ts";
 
 /** Registration only. The selector owns its state, rendering and lifecycle. */
 export default function modelSelectorExtension(pi: ExtensionAPI): void {
@@ -14,7 +15,7 @@ export default function modelSelectorExtension(pi: ExtensionAPI): void {
       await openModelSelector(ctx, pi);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      ctx.ui.notify(`Unable to open model selector: ${reason}`, "error");
+      ctx.ui.notify(cleanTerminalText(`Unable to open model selector: ${reason}`), "error");
     } finally {
       opening = false;
     }

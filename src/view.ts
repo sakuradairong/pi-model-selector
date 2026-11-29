@@ -1,4 +1,3 @@
-import { stripVTControlCharacters } from "node:util";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   Input,
@@ -17,6 +16,7 @@ import {
   type SelectorState,
 } from "./core.ts";
 import { computeLayout, panelSize, visibleWindow, type SelectorLayout } from "./layout.ts";
+import { cleanTerminalText as clean } from "./text.ts";
 
 export interface SelectorViewOptions {
   getState(): SelectorState;
@@ -36,7 +36,10 @@ export class SelectorView {
   private readonly input: Input;
   private hasFocus = false;
   private pasteActive = false;
+  private pasteTail = "";
+  private discardPaste = false;
   private renderedWidth?: number;
+  private renderedRows?: number;
   private disposed = false;
 
   constructor(options: SelectorViewOptions) {
@@ -61,13 +64,32 @@ export class SelectorView {
     if (this.disposed) return;
     const { keybindings, viewport } = this.options;
     const state = this.options.getState();
-    if (state.phase.kind === "switching") return;
     const terminal = viewport();
     const width = Math.min(
       panelSize(terminal.columns, terminal.rows).width,
       this.renderedWidth ?? terminal.columns,
     );
-    const layout = computeLayout(width, terminal.rows, state.detailsOpen);
+    const rows = Math.min(terminal.rows, this.renderedRows ?? terminal.rows);
+    const layout = computeLayout(width, rows, state.detailsOpen);
+    const frozen = !layout.canInteract || state.phase.kind === "loading" || state.phase.kind === "switching";
+    // Drain paste before any modal/viewport guards. Its controls are never
+    // commands, even if loading finishes or the terminal resizes between chunks.
+    if (this.pasteActive || data.includes("\x1b[200~")) {
+      if (this.input.getValue() !== state.query) this.input.setValue(state.query);
+      this.input.handleInput(data);
+      const pasteData = this.pasteTail + data;
+      this.pasteActive = !pasteData.includes("\x1b[201~");
+      this.pasteTail = this.pasteActive ? pasteData.slice(-5) : "";
+      this.discardPaste ||= frozen;
+      if (!this.pasteActive) {
+        if (this.discardPaste) this.input.setValue(state.query);
+        else this.publishQuery();
+        this.discardPaste = false;
+      }
+      this.options.requestRender();
+      return;
+    }
+    if (state.phase.kind === "switching") return;
     const escape = matchesKey(data, Key.escape);
     const cancel = escape || keybindings.matches(data, "tui.select.cancel");
     if (!layout.canInteract) {
@@ -75,21 +97,14 @@ export class SelectorView {
       return;
     }
     if (this.input.getValue() !== state.query) this.input.setValue(state.query);
-    const paste = this.pasteActive || data.includes("\x1b[200~");
-    if (!paste && cancel) {
+    if (cancel) {
       this.options.cancel(escape);
       this.options.requestRender();
       return;
     }
     if (state.phase.kind === "loading") return;
 
-    // Input owns paste parsing. Route *all* chunks to it so a pasted newline or
-    // escape cannot accidentally become a selector command.
-    if (paste) {
-      this.input.handleInput(data);
-      this.pasteActive = !data.includes("\x1b[201~");
-      this.publishQuery();
-    } else if (keybindings.matches(data, "tui.select.confirm")) {
+    if (keybindings.matches(data, "tui.select.confirm")) {
       this.options.confirm();
     } else if (keybindings.matches(data, "tui.select.up")) {
       this.options.dispatch({ type: "move", offset: -1 });
@@ -133,8 +148,9 @@ export class SelectorView {
 
   render(width: number): string[] {
     this.renderedWidth = width;
+    this.renderedRows = this.options.viewport().rows;
     const state = this.options.getState();
-    const layout = computeLayout(width, this.options.viewport().rows, state.detailsOpen);
+    const layout = computeLayout(width, this.renderedRows, state.detailsOpen);
     if (!layout.canInteract) return this.renderFallback(layout, state);
 
     const { theme } = this.options;
@@ -248,6 +264,9 @@ export class SelectorView {
     const cancel = keyLabel(cancelKeys.find((key) => key === "escape") ?? cancelKeys[0]);
     const action = state.phase.kind === "error" && state.phase.source === "load" ? "Retry" : "Select";
     const parts = [`${confirm} ${action}`, `${cancel} Back`];
+    // Escape is always available, even when the configured cancel chord cannot
+    // fit alongside confirmation in a narrow footer.
+    if (visibleWidth(parts.join(" · ")) > width) parts[1] = "Esc Back";
     for (const extra of [
       `${keyLabel(bindings.getKeys("tui.select.up")[0])}${keyLabel(bindings.getKeys("tui.select.down")[0])} Move`,
       "Tab Scope",
@@ -277,10 +296,6 @@ export class SelectorView {
   private border(left: string, content: string, right: string, width: number): string {
     return this.options.theme.fg("borderMuted", truncateToWidth(`${left}${content}${right}`, width, ""));
   }
-}
-
-function clean(text: string): string {
-  return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 }
 
 /** Keep both the identity prefix and distinguishing model/version suffix. */

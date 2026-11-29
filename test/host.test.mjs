@@ -227,3 +227,74 @@ test("registry configuration warnings are visible without hiding the available m
   });
   await extension.commands.get("ms").handler("", ctx);
 });
+
+test("model identities and host errors cannot inject terminal controls through notifications", async () => {
+  const hostile = { ...model, id: "model\x1b[2J\x1b]0;forged-title\x07\r\nend" };
+  for (const outcome of [true, false, new Error("failed\x1b[2J\x07\r\nend")]) {
+    loaded.runtime.setModel = async (value) => {
+      assert.equal(value, hostile, "activation must retain the original identity");
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    };
+    const { ctx, calls } = context({
+      models: [hostile],
+      async interact(component) {
+        await nextTurn();
+        component.handleInput("\r");
+        await nextTurn();
+        if (outcome !== true) component.handleInput("\x1b");
+      },
+    });
+    await extension.commands.get("ms").handler("", ctx);
+    const notices = calls.filter(([kind]) => kind === "notify");
+    assert.equal(notices.length, 1);
+    assert.doesNotMatch(notices[0][1], /[\x00-\x1f\x7f-\x9f]/);
+  }
+});
+
+test("opening errors are safe terminal text and release the reentry guard", async () => {
+  const { ctx, calls } = context({ interact(component) { component.handleInput("\x1b"); } });
+  const custom = ctx.ui.custom;
+  ctx.ui.custom = async () => { throw new Error("open\x1b[2J\x07\nfailed"); };
+  await extension.commands.get("ms").handler("", ctx);
+  assert.doesNotMatch(calls.find(([kind]) => kind === "notify")[1], /[\x00-\x1f\x7f-\x9f]/);
+  ctx.ui.custom = custom;
+  await extension.commands.get("ms").handler("", ctx);
+  assert.equal(calls.filter(([kind]) => kind === "done").length, 1);
+});
+
+test("host disposal during activation keeps the reentry guard until setModel settles", async () => {
+  for (const outcome of [true, false, new Error("late activation failure")]) {
+    let settle;
+    const activation = new Promise((resolve, reject) => {
+      settle = () => outcome instanceof Error ? reject(outcome) : resolve(outcome);
+    });
+    loaded.runtime.setModel = () => activation;
+    const { ctx, calls } = context({ interact(component) { component.handleInput("\x1b"); } });
+    const custom = ctx.ui.custom;
+    let first;
+    ctx.ui.custom = async (factory) => {
+      first = factory({ terminal: { columns: 80, rows: 24 }, requestRender() {} },
+        plainTheme, new KeybindingsManager(TUI_KEYBINDINGS), () => {});
+      await nextTurn();
+      first.handleInput("\r");
+      assert.match(first.render(76).join("\n"), /Switching:/);
+      first.dispose(); // Host can remove a component without the selector's done().
+    };
+    const opening = extension.commands.get("ms").handler("", ctx);
+    try {
+      await nextTurn();
+      await nextTurn();
+      ctx.ui.custom = custom;
+      await extension.shortcuts.get(Key.ctrlShift("m")).handler(ctx);
+      assert.equal(calls.filter(([kind]) => kind === "custom").length, 0,
+        "an uncancellable model switch must not overlap a new dialog");
+    } finally {
+      settle();
+      await opening;
+    }
+    assert.equal(calls.filter(([kind]) => kind === "notify").length, 0, "no late UI effects");
+    await extension.commands.get("ms").handler("", ctx);
+    assert.equal(calls.filter(([kind]) => kind === "custom").length, 1);
+  }
+});

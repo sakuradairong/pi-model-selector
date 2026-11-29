@@ -148,3 +148,26 @@ test("only the newest overlapping load may publish a catalog", async () => {
   await first;
   assert.equal(controller.state.selectedKey, model.key);
 });
+
+test("notification failures neither reverse a successful switch nor reject a failed one", async () => {
+  for (const outcome of [true, false, new Error("activation failed")]) {
+    let closed = 0;
+    const controller = new SelectorController({
+      load: async () => ({ models: [model] }),
+      activate: async () => {
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      },
+      notify() { throw new Error("notification sink unavailable"); },
+    }, { change() {}, close() { closed += 1; } });
+    await controller.load();
+    await assert.doesNotReject(controller.confirm());
+    assert.equal(closed, outcome === true ? 1 : 0);
+    if (outcome !== true) {
+      assert.equal(controller.state.phase.kind, "error");
+      assert.doesNotMatch(controller.state.phase.message, /notification sink/);
+      controller.cancel(false);
+      assert.equal(closed, 1);
+    }
+  }
+});

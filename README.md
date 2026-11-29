@@ -103,6 +103,8 @@ Navigation, paging, confirmation and cancellation honor Pi's configured
 permits. Escape's clear-before-close behavior is always available.
 Tab/Shift+Tab, Ctrl+U and F2 are local selector controls.
 Pasted newlines edit the query rather than confirm a model.
+Pastes that overlap loading, switching, or an undersized viewport are discarded;
+their control characters never act as selector commands.
 
 ### Model information and responsive layout
 
@@ -133,6 +135,9 @@ API**, so closing would falsely imply that the switch had stopped.
 Success closes the dialog and notifies you. A false result or exception keeps
 the dialog and selection intact, displays the failure, and permits retry or
 exit. An empty result list never activates a model.
+If the host removes the dialog during a switch, reopening stays blocked until
+that uncancellable switch settles. Catalog text and errors are sanitized before
+display or notification; model identities passed to Pi remain unchanged.
 
 ## Development
 
@@ -168,10 +173,13 @@ defines the same Pi matrix for Node 22.19.0 and 24.
 | `src/layout.ts` | Viewport budgets, responsive columns and visible range |
 | `src/view.ts` | Input, focus, keyboard routing and rendering |
 | `src/selector.ts` | Async controller and Pi host/overlay integration |
+| `src/text.ts` | Shared terminal-text sanitization |
 
 See the [rewrite plan](docs/plans/selector-rewrite.md),
 [verification record](docs/validation/selector-rewrite.md), and
 [pre-rewrite compatibility research](docs/research/pi-1.0-compatibility.md).
+The [reliability audit](docs/RELIABILITY_AUDIT.md) records boundary regressions,
+fixes, and the terminal-emulation coverage limits.
 
 ## License
 

@@ -10,6 +10,7 @@ import {
 } from "./core.ts";
 import { panelSize } from "./layout.ts";
 import { SelectorView } from "./view.ts";
+import { cleanTerminalText } from "./text.ts";
 
 export interface SelectorSnapshot {
   models: readonly SelectorModel[];
@@ -81,7 +82,7 @@ export class SelectorController {
       const success = await this.host.activate(model.key);
       if (this.disposed || operation !== this.operation) return;
       if (success) {
-        this.host.notify?.(`Model selected: ${model.key}`, "info");
+        this.notify(`Model selected: ${model.key}`, "info");
         this.finish();
       } else {
         this.failActivation(`Failed to select ${model.key}; check provider authentication`, "warning");
@@ -108,7 +109,16 @@ export class SelectorController {
 
   private failActivation(message: string, level: "warning" | "error"): void {
     this.dispatch({ type: "failed", source: "activate", message });
-    this.host.notify?.(message, level);
+    this.notify(message, level);
+  }
+
+  private notify(message: string, level: "info" | "warning" | "error"): void {
+    try {
+      this.host.notify?.(message, level);
+    } catch {
+      // Advisory UI failure must not change the outcome of setModel or reject
+      // the fire-and-forget confirm handler. Errors remain visible in state.
+    }
   }
 
   private finish(): void {
@@ -135,6 +145,7 @@ export async function openModelSelector(
   }
 
   const catalog = new Map<string, Model<Api>>();
+  let activation: Promise<boolean> | undefined;
   const host: SelectorHost = {
     async load() {
       // Await the async refresh before reading the synchronous compatibility facade.
@@ -161,9 +172,10 @@ export async function openModelSelector(
     async activate(key) {
       const model = catalog.get(key);
       if (!model) throw new Error("Model is no longer in the available catalog");
-      return pi.setModel(model);
+      activation = pi.setModel(model);
+      return activation;
     },
-    notify: (message, level) => ctx.ui.notify(message, level),
+    notify: (message, level) => ctx.ui.notify(cleanTerminalText(message), level),
   };
 
   let controller: SelectorController | undefined;
@@ -211,5 +223,8 @@ export async function openModelSelector(
     });
   } finally {
     controller?.dispose();
+    // Removing the overlay cannot cancel setModel. Keep the caller's reentry
+    // guard held until that host operation settles, with no late UI callbacks.
+    await activation?.catch(() => {});
   }
 }

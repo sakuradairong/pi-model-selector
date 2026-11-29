@@ -88,6 +88,18 @@ test("a tiny or newly shrunk viewport cannot change or confirm invisible models"
   }
 });
 
+test("height expansion cannot confirm an invisible model before the next frame", async () => {
+  const f = await fixture({ rows: 7 });
+  assert.match(f.view.render(80).join("\n"), /Resize/);
+  f.viewport.rows = 24;
+  f.view.handleInput("\r");
+  assert.deepEqual(f.selected, [], "the last visible frame still contains only fallback");
+  f.view.render(80);
+  f.view.handleInput("\r");
+  await nextTurn();
+  assert.deepEqual(f.selected, ["openai/gpt-model-00"]);
+});
+
 test("page navigation follows the actual short viewport and retains selection after resize", async () => {
   const { view, controller, viewport } = await fixture({ rows: 12 });
   view.handleInput("\x1b[6~");
@@ -119,6 +131,17 @@ test("custom selection keybindings drive navigation and appear in help", async (
   view.handleInput("\x19");
   await nextTurn();
   assert.deepEqual(selected, ["openai/gpt-model-01"]);
+});
+
+test("narrow help keeps a usable cancel hint with long configured keybindings", async () => {
+  const f = await fixture({ columns: 44, bindings: {
+    "tui.select.confirm": "ctrl+alt+shift+super+enter",
+    "tui.select.cancel": "ctrl+alt+shift+super+escape",
+  } });
+  const help = stripVTControlCharacters(f.view.render(44).at(-2));
+  assert.match(help, /Select.*Esc Back/);
+  f.view.handleInput("\x1b");
+  assert.equal(f.closed(), 1);
 });
 
 test("native Input handles Kitty printable keys and whole Unicode grapheme deletion", async () => {
@@ -234,4 +257,112 @@ test("pasted terminal control sequences are text-sanitized before entering selec
   view.handleInput("\x1b[200~gpt\x1b[31m-model\x1b[0m\x07\x1b[201~");
   assert.equal(controller.state.query, "gpt-model");
   assert.doesNotMatch(controller.state.query, /[\x00-\x1f\x7f-\x9f]/);
+});
+
+test("a paste ending across chunks releases command routing", async () => {
+  const end = "\x1b[201~";
+  for (let split = 1; split < end.length; split++) {
+    const f = await fixture();
+    for (const chunk of ["\x1b[200~gpt-model-19", end.slice(0, split), end.slice(split)]) {
+      f.view.handleInput(chunk);
+    }
+    assert.equal(f.controller.state.query, "gpt-model-19");
+    f.view.handleInput("\r");
+    await nextTurn();
+    assert.deepEqual(f.selected, ["openai/gpt-model-19"]);
+  }
+});
+
+test("paste controls stay inert across shrink and loading transitions", async (t) => {
+  for (const transition of ["shrink", "loading"]) {
+    await t.test(transition, async () => {
+      const f = await fixture({ autoLoad: transition !== "loading" });
+      f.view.handleInput("\x1b[200~");
+      if (transition === "shrink") {
+        f.viewport.columns = 20;
+        f.view.render(20);
+        f.view.handleInput("\x1b");
+        assert.equal(f.closed(), 0, "a pasted escape must not close the fallback");
+        f.view.handleInput("\x1b[201~");
+        f.viewport.columns = 80;
+        f.view.render(80);
+      } else {
+        await f.controller.load();
+        f.view.handleInput("\r");
+        assert.deepEqual(f.selected, [], "a paste begun during loading must not submit after load");
+        f.view.handleInput("\x1b[201~");
+      }
+      f.view.handleInput("\x03");
+      assert.equal(f.closed(), 1, "paste routing must recover after the end marker");
+    });
+  }
+});
+
+test("rapid navigation and native Home/End editing preserve the selected model", async () => {
+  const f = await fixture({ rows: 8 });
+  for (let i = 0; i < 199; i++) f.view.handleInput("\x1b[B");
+  assert.equal(f.controller.state.selectedKey, "openai/gpt-model-19");
+  f.view.handleInput("\x1b[6~");
+  assert.equal(f.controller.state.selectedKey, "openai/gpt-model-00");
+  f.view.handleInput("\x1b[5~");
+  assert.equal(f.controller.state.selectedKey, "openai/gpt-model-19");
+  f.view.handleInput("gpt-model-19");
+  f.view.handleInput("\x1b[H");
+  f.view.handleInput("中");
+  assert.equal(f.controller.state.query, "中gpt-model-19");
+  f.view.handleInput("\x1b[H");
+  f.view.handleInput("\x1b[3~");
+  f.view.handleInput("\x1b[F");
+  f.view.handleInput("\x7f");
+  f.view.handleInput("9");
+  assert.equal(f.controller.state.query, "gpt-model-19");
+  assert.equal(f.controller.state.selectedKey, "openai/gpt-model-19");
+  for (const sequence of ["\x1b[2J", "\x1b]0;title\x07", "\x00", "\x1b[99~"]) {
+    f.view.handleInput(sequence);
+  }
+  assert.equal(f.controller.state.query, "gpt-model-19");
+  assert.deepEqual(f.selected, []);
+});
+
+test("long Unicode input and clipped model labels keep whole graphemes at every width", async () => {
+  const grapheme = "👨‍👩‍👧‍👦";
+  const models = [modelEntry(0, { name: `${grapheme.repeat(50)}-v9` })];
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const f = await fixture({ models });
+  for (let columns = 44; columns <= 100; columns++) {
+    f.viewport.columns = columns;
+    const line = stripVTControlCharacters(f.view.render(columns)[4]);
+    assert.match(line, /-v9/);
+    assert.ok(visibleWidth(line) <= columns);
+    for (const { segment } of segmenter.segment(line)) {
+      if (/[\u{1f468}-\u{1f469}\u{1f466}-\u{1f467}\u200d]/u.test(segment)) {
+        assert.equal(segment, grapheme, "ellipsis must never split a ZWJ sequence");
+      }
+    }
+  }
+  f.view.handleInput(`${"中文e\u0301".repeat(50)}${grapheme}`);
+  f.viewport.columns = 44;
+  const lines = f.view.render(44);
+  assert.ok(lines.every((line) => visibleWidth(line) <= 44));
+  assert.ok(lines[1].includes(CURSOR_MARKER));
+  f.view.handleInput("\x7f");
+  assert.equal(f.controller.state.query, "中文e\u0301".repeat(50));
+});
+
+test("paste started while switching remains inert after an activation failure", async () => {
+  let settle;
+  const activation = new Promise((resolve) => { settle = resolve; });
+  const f = await fixture({ activate: () => activation });
+  f.view.handleInput("\r");
+  f.view.handleInput("\x1b[200~");
+  settle(false);
+  await nextTurn();
+  f.view.handleInput("\r");
+  f.view.handleInput("\x03");
+  f.view.handleInput("\x1b[201~");
+  assert.deepEqual(f.selected, ["openai/gpt-model-00"]);
+  assert.equal(f.controller.state.query, "");
+  assert.equal(f.closed(), 0);
+  f.view.handleInput("\x03");
+  assert.equal(f.closed(), 1);
 });
